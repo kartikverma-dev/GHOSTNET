@@ -173,7 +173,7 @@ function okTerms(){var t=document.getElementById("terms");if(t)t.remove();try{se
 try{if(sessionStorage.getItem("gt")==="1")okTerms()}catch(e){}
 </script>
 
-<form id="gate">
+<form id="gate" onsubmit="return false">
 <div class="gtop">
 <svg id="logo1" class="logo" viewBox="0 0 64 64" aria-label="Ghostnet logo"><path fill="var(--hot)" d="M32 4C18 4 10 15 10 29v31l8-7 7 7 7-7 7 7 7-7 8 7V29C54 15 46 4 32 4z"/><path fill="var(--bg)" d="M18 24l11 5-2 6-8-3zM46 24l-11 5 2 6 8-3z"/></svg>
 <div><span id="keeper1" class="kbadge">👻 GHOST KEEPER</span> <span id="ver1" class="ver">v2.0</span></div>
@@ -210,7 +210,7 @@ try{if(sessionStorage.getItem("gt")==="1")okTerms()}catch(e){}
 </div>
 <div id="fuse" title="Total board RAM slots used"></div>
 <div id="log"></div>
-<form id="bar">
+<form id="bar" onsubmit="return false">
 <button id="pollBtn" type="button" title="Create Ghost Poll" aria-label="Create Ghost Poll">👻</button>
 <input id="txt" placeholder="Say something in Global (/boo, /blackout)" maxlength="200" autocomplete="off">
 <button type="submit">Send</button>
@@ -218,7 +218,7 @@ try{if(sessionStorage.getItem("gt")==="1")okTerms()}catch(e){}
 </div>
 
 <div id="pollBox" class="modal" role="dialog" aria-label="Create Ghost Poll">
-<form id="pollForm" class="card">
+<form id="pollForm" class="card" onsubmit="return false">
 <h2>👻 Drop a Ghost Poll</h2>
 <p style="font-size:12px">One vote per member seat · Totals only · Vanishes in 3 min or on power off.</p>
 <input id="pq" placeholder="Ask a question (e.g. Pizza or momos?)" maxlength="80" autocomplete="off">
@@ -233,7 +233,7 @@ try{if(sessionStorage.getItem("gt")==="1")okTerms()}catch(e){}
 </div>
 
 <div id="roomBox" class="modal" role="dialog" aria-label="Switch room">
-<form id="roomForm" class="card">
+<form id="roomForm" class="card" onsubmit="return false">
 <h2>Switch Room</h2>
 <p style="font-size:12px">Keep your seat on the board and move between Global and private phrase rooms.</p>
 <button id="goGlob" type="button">🌍 Switch to Global (Public: anyone here can read)</button>
@@ -326,6 +326,7 @@ Clue II active: Tap the version number (<b>v2.0</b>) 7 times to enter Phantom Mo
 
 <script>
 const $=i=>document.getElementById(i),E=new TextEncoder,D=new TextDecoder;
+window.onerror=(m,u,l)=>{const e=$("err");if(e)e.textContent="Script error L"+l+": "+m};
 const GLOBAL="GLOBAL00";
 // SHA-256 (WebCrypto is unavailable on plain http, so it lives here)
 const P=[];for(let n=2;P.length<64;n++)if(P.every(p=>n%p))P.push(n);
@@ -662,7 +663,11 @@ async function poll(){
  if(busy)return;busy=true;
  try{
   const r=await fetch("/m?since="+last+"&r="+curRoom+"&k="+tok,{cache:"no-store"});
-  if(r.status===401){try{sessionStorage.removeItem("gk");sessionStorage.removeItem("ghunt");sessionStorage.removeItem("gph")}catch(e){}location.reload();return}
+  if(r.status===401){
+   tok="";try{sessionStorage.removeItem("gk");sessionStorage.removeItem("ghunt");sessionStorage.removeItem("gph")}catch(e){}
+   if(!boot){clearInterval(pollTimer);$("chat").style.display="none";$("gate").style.display="flex";$("err").textContent="Session expired — please enter again.";busy=false;return}
+   location.reload();return;
+  }
   if(!r.ok)throw 0;
   const lines=(await r.text()).trim().split("\n");
   const h=lines.shift().split(" ");
@@ -715,7 +720,7 @@ $("gate").onsubmit=async e=>{
    const oldTok=tok;
    const r=await fetch("/join?mode=global&k="+tok,{method:"POST"});
    if(!r.ok){$("err").textContent="Could not join Global chat. Check Wi-Fi.";return}
-   tok=await r.text();setS("gk",tok);
+   tok=(await r.text()).trim();setS("gk",tok);
    if(oldTok&&oldTok!==tok){hunt=gateVault?1:0;phantom=false;setS("ghunt",String(hunt));setS("gph","0");syncBadges()}
   }catch(x){$("err").textContent="No signal. Check the Wi-Fi.";return}
   ek=null;mk=null;curRoom=GLOBAL;
@@ -725,7 +730,7 @@ $("gate").onsubmit=async e=>{
    const r=await fetch("/join?mode=private&r="+rTag+"&k="+tok,{method:"POST",headers:{"Content-Type":"text/plain"},body:$("code").value.trim().toUpperCase()});
    if(r.status===429){$("err").textContent="Please wait a second and try again.";return}
    if(!r.ok){$("err").textContent="Invite not accepted. Ask a member for a new code.";return}
-   tok=await r.text();setS("gk",tok);
+   tok=(await r.text()).trim();setS("gk",tok);
    if(oldTok&&oldTok!==tok){hunt=gateVault?1:0;phantom=false;setS("ghunt",String(hunt));setS("gph","0");syncBadges()}
   }catch(x){$("err").textContent="No signal. Check the Wi-Fi.";return}
   deriveRoom(privKey);$("key").value="";
@@ -1183,13 +1188,27 @@ void handleHunt() {
   server.send(200, "text/plain", String(huntStep[seat]));
 }
 
-void sendPage() {                               // small pieces, so the page is not cut off
+void sendPage() {                               // flow-controlled 512B chunks so lwIP never drops bytes
   size_t len = strlen_P(PAGE);
   server.sendHeader("Cache-Control", "no-store");
   server.setContentLength(len);
   server.send(200, "text/html; charset=utf-8", "");
-  for (size_t at = 0; at < len; at += 1024) {
-    server.sendContent_P(PAGE + at, len - at < 1024 ? len - at : 1024);
+  WiFiClient client = server.client();
+  char buf[512];
+  uint32_t lastOk = millis();
+  for (size_t at = 0; at < len && client.connected(); ) {
+    size_t chunk = len - at;
+    if (chunk > sizeof(buf)) chunk = sizeof(buf);
+    memcpy_P(buf, PAGE + at, chunk);
+    size_t sent = client.write((const uint8_t*)buf, chunk);
+    if (sent > 0) {
+      at += sent;
+      lastOk = millis();
+      delay(2);
+    } else {
+      if (millis() - lastOk > 4000) break;
+      delay(5);
+    }
     yield();
   }
 }
